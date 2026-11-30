@@ -74,6 +74,22 @@ textarea { resize: vertical; min-height: 110px; font-size: 18px; }
 .chip.unknown { background: transparent; border: 1px dashed var(--muted); color: var(--muted); }
 .chip.static { cursor: default; }
 
+/* Schnellauswahl */
+.quick { display: flex; flex-direction: column; gap: 6px; }
+.quick:empty { display: none; }
+.quick .label { margin-top: 0; }
+.quick-row { display: flex; gap: 6px; overflow-x: auto; margin: 4px -16px 0; padding: 0 16px 4px;
+  scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.quick-row::-webkit-scrollbar { display: none; }
+.quick-chip { flex: 0 0 auto; max-width: 240px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+.qd-list h3 { margin: 12px 0 4px; }
+.qd-item { display: flex; align-items: center; border-top: 1px solid var(--line); }
+.qd-pick { flex: 1; display: flex; justify-content: space-between; gap: 8px; align-items: center; text-align: left;
+  background: none; border: 0; font: inherit; color: var(--text); padding: 11px 0; cursor: pointer; min-width: 0; }
+.qd-pick span { overflow-wrap: anywhere; }
+.qd-pick small { color: var(--muted); flex: 0 0 auto; }
+.qd-hide { background: none; border: 0; color: var(--muted); font-size: 15px; padding: 10px 4px 10px 12px; cursor: pointer; }
+
 .sev-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
 .sev { border: 2px solid transparent; border-radius: 12px; padding: 10px 2px 8px; font: inherit; cursor: pointer;
   display: flex; flex-direction: column; align-items: center; gap: 2px; background: var(--chip); color: var(--text); }

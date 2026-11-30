@@ -18,6 +18,7 @@ const TIME_OPTS = {
 const state = {
   meals: [], symptoms: [], dict: [],
   settings: { minH: 1, maxH: 24 },
+  hiddenQuick: new Set(),
   statsMode: 'cats',
   draft: { removed: new Set(), added: [], photo: null, timeOffset: 0 },
   sym: { severity: null, types: new Set(), timeOffset: 0 },
@@ -72,6 +73,7 @@ function shrinkImage(file, max = 1280) {
 async function load() {
   [state.meals, state.symptoms, state.dict] = await Promise.all([db.all('meals'), db.all('symptoms'), db.all('dict')]);
   state.settings = await db.get('settings', state.settings);
+  state.hiddenQuick = new Set(await db.get('hiddenQuick', []));
 }
 
 // ---------- Navigation ----------
@@ -81,7 +83,7 @@ function show(view) {
   if (view === 'log') renderLog();
   if (view === 'stats') renderStats();
   if (view === 'more') renderMore();
-  if (view === 'add') renderReminder();
+  if (view === 'add') { renderReminder(); renderQuick(); }
   window.scrollTo(0, 0);
 }
 $$('.tab').forEach((t) => t.addEventListener('click', () => show(t.dataset.view)));
@@ -138,6 +140,7 @@ function renderMealPreview() {
     box.appendChild(itemChip(it, { off, onClick: () => { off ? d.removed.delete(it.name) : d.removed.add(it.name); renderMealPreview(); } }));
   }
   for (const it of d.added) {
+    if (items.some((i) => i.name === it.name)) continue;
     box.appendChild(itemChip(it, { onClick: () => { d.added = d.added.filter((a) => a !== it); renderMealPreview(); } }));
   }
   for (const w of unknown) {
@@ -165,12 +168,140 @@ function renderPhotoPreview() {
   $('button', box).onclick = () => { state.draft.photo = null; renderPhotoPreview(); };
 }
 
+// ---------- Schnellauswahl: schon Gegessenes wieder antippen ----------
+// Sortiert nach "oft und kürzlich": jede frühere Mahlzeit zählt, ältere weniger.
+function quickData() {
+  const now = Date.now();
+  const meals = new Map();
+  const foods = new Map();
+  const weight = (t) => Math.exp(-Math.max(0, now - t) / (30 * 24 * H)) + 0.05;
+  for (const m of state.meals) {
+    const w = weight(m.time);
+    const text = (m.text || '').trim();
+    if (text) {
+      const k = 'm:' + normalize(text);
+      const e = meals.get(k) || { key: k, text, count: 0, last: 0, score: 0, added: [], removed: [] };
+      e.count++; e.score += w;
+      if (m.time > e.last) Object.assign(e, { last: m.time, text, added: m.added || [], removed: m.removed || [] });
+      meals.set(k, e);
+    }
+    for (const it of mealItems(m, state.dict)) {
+      const k = 'f:' + it.name;
+      const e = foods.get(k) || { key: k, name: it.name, cats: it.cats, manual: !!it.manual, count: 0, score: 0 };
+      e.count++; e.score += w;
+      foods.set(k, e);
+    }
+  }
+  const visible = (e) => !state.hiddenQuick.has(e.key);
+  const byScore = (a, b) => b.score - a.score;
+  return {
+    meals: [...meals.values()].filter(visible).sort(byScore),
+    foods: [...foods.values()].filter(visible).sort(byScore),
+  };
+}
+
+function appendToMeal(text) {
+  const cur = mealText.value.trim().replace(/[,\s]+$/, '');
+  mealText.value = cur ? `${cur}, ${text}` : text;
+}
+function pickQuickMeal(e) {
+  appendToMeal(e.text);
+  const d = state.draft;
+  for (const a of e.added) if (!d.added.some((x) => x.name === a.name)) d.added.push(a);
+  for (const r of e.removed) d.removed.add(r);
+  renderMealPreview();
+}
+function pickQuickFood(e) {
+  // Selbst ergänzte Zutaten stehen nicht im Text, also als Zutat übernehmen.
+  // Ebenso Namen, die beim Zurücklesen anders erkannt würden ("Kaffee mit Milch" → Kaffee + Milch).
+  const already = parseMeal(mealText.value, state.dict).items.some((i) => i.name === e.name && !state.draft.removed.has(i.name));
+  if (already) { state.draft.removed.delete(e.name); toast(`${e.name} ist schon drin`); renderMealPreview(); return; }
+  const p = parseMeal(e.name, state.dict).items;
+  if (!e.manual && p.length === 1 && p[0].name === e.name) appendToMeal(e.name);
+  else if (!state.draft.added.some((x) => x.name === e.name)) state.draft.added.push({ name: e.name, cats: e.cats });
+  renderMealPreview();
+}
+
+function quickChip(label, title, onClick) {
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'chip quick-chip'; b.textContent = label; b.title = title;
+  b.onclick = () => { onClick(); b.classList.add('on'); setTimeout(() => b.classList.remove('on'), 350); };
+  return b;
+}
+
+function renderQuick() {
+  const box = $('#quick');
+  const { meals, foods } = quickData();
+  box.innerHTML = '';
+  if (!meals.length && !foods.length) return;
+  const row = (label, items) => {
+    const wrap = document.createElement('div');
+    wrap.innerHTML = `<div class="label">${label}</div><div class="quick-row"></div>`;
+    items.forEach((i) => $('.quick-row', wrap).appendChild(i));
+    box.appendChild(wrap);
+  };
+  if (meals.length) row('Schnell wieder', meals.slice(0, 8).map((e) => quickChip(e.text, `${e.count}× gegessen`, () => pickQuickMeal(e))));
+  if (foods.length) row('Einzelnes', foods.slice(0, 14).map((e) => quickChip(`${e.name} ${catIcons(e.cats)}`.trim(), `${e.count}×`, () => pickQuickFood(e))));
+  const all = document.createElement('button');
+  all.type = 'button'; all.className = 'link'; all.textContent = 'Alle anzeigen & suchen…';
+  all.onclick = quickDialog;
+  box.appendChild(all);
+}
+
+function quickDialog(initialQuery = '') {
+  if (typeof initialQuery !== 'string') initialQuery = '';
+  const body = $('#dlg-body');
+  const dlg = $('#dlg');
+  body.innerHTML = `
+    <h2>Schon gegessen</h2>
+    <input type="text" id="qd-search" placeholder="Suchen, z. B. Müsli" autocomplete="off">
+    <div id="qd-list" class="qd-list"></div>
+    <div class="dlg-actions">
+      ${state.hiddenQuick.size ? `<button type="button" class="btn ghost" id="qd-unhide">Ausgeblendete zurück (${state.hiddenQuick.size})</button>` : ''}
+      <div class="right"><button type="button" class="btn primary" id="qd-close">Fertig</button></div>
+    </div>`;
+  const render = () => {
+    const q = normalize($('#qd-search').value);
+    const { meals, foods } = quickData();
+    const match = (s) => !q || normalize(s).includes(q);
+    const list = $('#qd-list');
+    const sec = (title, entries, label, pick) => {
+      const hits = entries.filter((e) => match(label(e)));
+      if (!hits.length) return;
+      const h = document.createElement('h3'); h.textContent = title; list.appendChild(h);
+      for (const e of hits) {
+        const row = document.createElement('div'); row.className = 'qd-item';
+        row.innerHTML = `<button type="button" class="qd-pick"><span>${esc(label(e))}</span><small>${e.count}×</small></button><button type="button" class="qd-hide" aria-label="Ausblenden" title="Aus der Schnellauswahl ausblenden">✕</button>`;
+        $('.qd-pick', row).onclick = () => { pick(e); toast(`„${label(e)}“ übernommen`); dlg.close(); };
+        $('.qd-hide', row).onclick = async () => {
+          state.hiddenQuick.add(e.key); await db.set('hiddenQuick', [...state.hiddenQuick]);
+          renderQuick(); quickDialog($('#qd-search').value);
+        };
+        list.appendChild(row);
+      }
+    };
+    list.innerHTML = '';
+    sec('Mahlzeiten', meals, (e) => e.text, pickQuickMeal);
+    sec('Lebensmittel', foods, (e) => e.name, pickQuickFood);
+    if (!list.children.length) list.innerHTML = '<div class="muted">Nichts gefunden.</div>';
+  };
+  $('#qd-search').value = initialQuery;
+  $('#qd-search').addEventListener('input', render);
+  $('#qd-close').onclick = () => dlg.close();
+  const unhide = $('#qd-unhide');
+  if (unhide) unhide.onclick = async () => {
+    state.hiddenQuick.clear(); await db.set('hiddenQuick', []); renderQuick(); quickDialog();
+  };
+  render();
+  if (!dlg.open) dlg.showModal();
+}
+
 function resetMealForm() {
   mealText.value = '';
   state.draft = { removed: new Set(), added: [], photo: null, timeOffset: 0 };
   $('#meal-time').value = '';
   renderTimeChips($('.time-chips[data-target="meal"]'), 'meal', 0, (v) => { state.draft.timeOffset = v; });
-  renderMealPreview(); renderPhotoPreview();
+  renderMealPreview(); renderPhotoPreview(); renderQuick();
 }
 
 $('#form-meal').addEventListener('submit', async (e) => {

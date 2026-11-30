@@ -1,5 +1,5 @@
 // Offline-Cache für die App-Dateien. Bei Änderungen VERSION hochzählen.
-const VERSION = 'bg-v1';
+const VERSION = 'bg-v2';
 const FILES = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
   'js/app.js', 'js/db.js', 'js/foods.js', 'js/parser.js', 'js/analysis.js',
