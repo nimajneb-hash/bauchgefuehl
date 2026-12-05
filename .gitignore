@@ -1,2 +1,6 @@
 .DS_Store
 node_modules/
+
+# Heruntergeladene Skill-Pakete (gehören zu Claude, nicht zur App)
+Bauchgefuehl eintragen*/
+*.zip
