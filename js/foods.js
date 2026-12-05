@@ -207,6 +207,7 @@ trockenobst|trockenfruechte ; Trockenobst ; FR SO
 =obst ; Obst ; FR
 obstsalat ; Obstsalat ; FR
 weizenmehl|=mehl|weissmehl ; Mehl ; GL
+<weizen|hartweizen ; Weizen ; GL
 smoothie ; Smoothie ; FR
 apfelsaft ; Apfelsaft ; FR SO
 orangensaft|osaft ; Orangensaft ; HI
@@ -225,7 +226,7 @@ schwarztee|gruentee|gruener tee|schwarzer tee|=mate|matcha|chai ; Schwarzer/Grü
 mineralwasser|sprudel|sprudelwasser|=selters ; Sprudelwasser ; KS
 limo|limonade|fanta|sprite|spezi|eistee ; Limonade ; KS ZU
 schorle|apfelschorle ; Saftschorle ; FR KS
->bier|=bier|=pils|=helles|=weizen|weizenbier|weissbier|radler ; Bier ; AL KS GL
+>bier|=bier|=pils|=helles|weizenbier|weissbier|radler ; Bier ; AL KS GL
 alkoholfrei ; _ ;
 >wein|=wein|rotwein|weisswein|=rose ; Wein ; AL HI
 sekt|prosecco|champagner|cava|cremant ; Sekt ; AL KS HI
@@ -244,6 +245,7 @@ marmelade|konfituere ; Marmelade ; ZU FR
 sirup ; Sirup ; ZU
 
 =ei|=eier|eiern ; Ei ; EI
+quiche ; Quiche ; GL EI LA MP FE
 ruehrei|spiegelei|omelett|omelette|fruehstuecksei|fruehstueckseier ; Ei ; EI
 mayo|mayonnaise|remoulade ; Mayonnaise ; EI FE
 fisch|fischstaebchen ; Fisch ; FI

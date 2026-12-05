@@ -67,9 +67,9 @@ function featureStats(outcomes, key) {
   const feats = new Map();
   for (const o of outcomes) {
     for (const f of o[key]) {
-      if (!feats.has(f)) feats.set(f, { id: f, n: 0, sum: 0, bad: 0 });
+      if (!feats.has(f)) feats.set(f, { id: f, n: 0, sum: 0, bad: 0, days: new Set() });
       const st = feats.get(f);
-      st.n++; st.sum += o.outcome; if (o.outcome >= 3) st.bad++;
+      st.n++; st.days.add(new Date(o.meal.time).toDateString()); st.sum += o.outcome; if (o.outcome >= 3) st.bad++;
     }
   }
   const badTotal = outcomes.filter((o) => o.outcome >= 3).length;
@@ -83,6 +83,7 @@ function featureStats(outcomes, key) {
     res.push({
       id: st.id,
       n: st.n,
+      days: st.days.size,
       meanWith,
       meanWithout,
       diff,
@@ -93,12 +94,13 @@ function featureStats(outcomes, key) {
   return res;
 }
 
-const isSuspicious = (s) => s.diff >= 0.5 && s.meanWith >= 1.5;
+// Verdacht erst bei deutlichem Unterschied (≥ 0,75 Punkte), damit Zufall nicht reicht.
+const isSuspicious = (s) => s.diff >= 0.75 && s.meanWith >= 1.5;
 
 // priorCats: bei der Lebensmittel-Auswertung die bereits verdächtigen Gruppen.
 // Ein Lebensmittel, das so eine Gruppe enthält, bleibt verdächtig ("via"), alle
 // anderen müssen den Verdacht auch ohne diese Gruppe halten.
-export function classify(stats, { minN = 3 } = {}, outcomes = [], key = 'cats', priorCats = []) {
+export function classify(stats, { minN = 5 } = {}, outcomes = [], key = 'cats', priorCats = []) {
   const foodCats = new Map();
   if (priorCats.length) {
     for (const o of outcomes) for (const i of o.items) {
@@ -113,7 +115,8 @@ export function classify(stats, { minN = 3 } = {}, outcomes = [], key = 'cats', 
   const okay = [];
   const unclear = [];
   for (const s of stats) {
-    if (s.n < minN) { unclear.push(s); continue; }
+    // Mindestens minN Mahlzeiten an minN verschiedenen Tagen, sonst "unklar".
+    if (s.n < minN || s.days < minN) { unclear.push(s); continue; }
     if (isSuspicious(s)) candidates.push(s);
     else if (s.diff <= 0.15 && s.badRate <= 0.25 && s.n >= minN + 1) okay.push(s);
     else unclear.push(s);
@@ -128,7 +131,7 @@ export function classify(stats, { minN = 3 } = {}, outcomes = [], key = 'cats', 
     if (via.length) { suspicious.push({ ...c, via }); continue; }
     if (!suspicious.length && !priorCats.length) { suspicious.push(c); continue; }
     const re = featureStats(cleanOf(suspicious), key).find((x) => x.id === c.id);
-    if (re && re.n >= minN && isSuspicious(re)) suspicious.push({ ...c, checked: re });
+    if (re && re.n >= minN && re.days >= minN && isSuspicious(re)) suspicious.push({ ...c, checked: re });
     else explained.push({ ...c, by: [...priorCats, ...suspicious.filter((s) => !s.via).map((s) => s.id)], checked: re || null });
   }
   // Verträglichkeit ebenfalls auf bereinigten Daten prüfen: Beschwerden, die eher
