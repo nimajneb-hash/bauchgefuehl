@@ -2,6 +2,7 @@ import { db, uid } from './db.js';
 import { CATEGORIES } from './foods.js';
 import { parseMeal, mealItems, normalize } from './parser.js';
 import { analyze, candidatesFor } from './analysis.js';
+import { parseClaudeBlock } from './claude.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -690,6 +691,58 @@ $('#wipe').onclick = async () => {
   for (const s of ['meals', 'symptoms', 'dict']) await db.clear(s);
   await load(); renderMore(); toast('Alle Daten gelöscht');
 };
+
+// ---------- Von Claude einfügen ----------
+async function claudeDialog() {
+  const body = $('#dlg-body');
+  const dlg = $('#dlg');
+  body.innerHTML = `
+    <h2>Von Claude einfügen</h2>
+    <p class="muted small">Kopier den Block aus dem Claude-Chat und füg ihn hier ein.</p>
+    <textarea id="cl-text" rows="3" placeholder="Hier einfügen"></textarea>
+    <div id="cl-preview" class="cl-preview"></div>
+    <div class="dlg-actions">
+      <div class="right"><button type="button" class="btn" id="cl-cancel">Abbrechen</button>
+      <button type="button" class="btn primary" id="cl-save" disabled>Übernehmen</button></div>
+    </div>`;
+  let parsed = null;
+  const known = () => new Set([...state.meals, ...state.symptoms].map((x) => x.id));
+  const render = () => {
+    const box = $('#cl-preview');
+    const raw = $('#cl-text').value;
+    parsed = null; $('#cl-save').disabled = true;
+    if (!raw.trim()) { box.innerHTML = ''; return; }
+    try { parsed = parseClaudeBlock(raw, SYM_TYPES); }
+    catch (err) { box.innerHTML = `<div class="muted">${esc(err.message)}</div>`; return; }
+    const have = known();
+    const rows = [
+      ...parsed.meals.map((m) => ({ t: m.time, dup: have.has(m.id), html: `🍽️ ${esc(m.text)}<div class="chips">${mealItems(m, state.dict).map((i) => `<span class="chip small">${catIcons(i.cats)} ${esc(i.name)}</span>`).join('')}</div>` })),
+      ...parsed.symptoms.map((s) => ({ t: s.time, dup: have.has(s.id), html: `🩺 Grad ${s.severity} · ${esc(SEVERITY[s.severity])}${s.types.length ? ' · ' + esc(s.types.join(', ')) : ''}${s.note ? `<div class="muted small">${esc(s.note)}</div>` : ''}` })),
+    ].sort((a, b) => a.t - b.t);
+    const fresh = rows.filter((r) => !r.dup).length;
+    box.innerHTML = rows.map((r) => `<div class="cl-row${r.dup ? ' dup' : ''}"><div class="muted small">${fmtDay(r.t)}, ${fmtTime(r.t)}${r.t > Date.now() + H ? ' ⚠️ in der Zukunft' : ''}${r.dup ? ' · schon gespeichert' : ''}</div>${r.html}</div>`).join('')
+      + parsed.errors.map((e) => `<div class="muted small">⚠️ ${esc(e)}</div>`).join('');
+    $('#cl-save').disabled = !fresh;
+    $('#cl-save').textContent = fresh ? `${fresh} übernehmen` : 'Schon alles drin';
+  };
+  $('#cl-text').addEventListener('input', render);
+  $('#cl-cancel').onclick = () => dlg.close();
+  $('#cl-save').onclick = async () => {
+    if (!parsed) return;
+    const have = known();
+    let n = 0;
+    for (const m of parsed.meals) if (!have.has(m.id)) { await db.put('meals', m); state.meals.push(m); n++; }
+    for (const s of parsed.symptoms) if (!have.has(s.id)) { await db.put('symptoms', s); state.symptoms.push(s); n++; }
+    dlg.close(); renderQuick(); renderReminder();
+    toast(`${n} ${n === 1 ? 'Eintrag' : 'Einträge'} von Claude gespeichert`);
+  };
+  if (!dlg.open) dlg.showModal();
+  try {
+    const clip = await navigator.clipboard?.readText?.();
+    if (clip && clip.includes('bauchgefuehl')) { $('#cl-text').value = clip; render(); }
+  } catch { /* Zugriff verweigert: dann eben manuell einfügen */ }
+}
+$('#from-claude').onclick = claudeDialog;
 
 // ---------- Start ----------
 async function init() {

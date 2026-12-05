@@ -10,12 +10,14 @@ Ernährungstagebuch zum Eingrenzen von Unverträglichkeiten. Es läuft als Web-A
   - Foto ist optional.
 - **Erfassen → Wie geht's?:** Grad 0–5. Wichtig: mindestens einmal am Tag melden, auch mit 0. Sonst weiß die App nicht, was du verträgst.
 - **Auswertung:** Jede Mahlzeit bekommt den stärksten Beschwerdegrad im Zeitfenster danach (einstellbar, Standard 1–24 Std). Dann vergleicht die App „mit“ und „ohne“ je Gruppe (Laktose, Fruktose, Histamin, Weizen …) und je Lebensmittel. Eine Gegenprobe sortiert Mitläufer aus, also Dinge, die nur oft zusammen mit dem Hauptverdächtigen gegessen werden.
+- **Von Claude einfügen:** Gerichte mit Uhrzeit im Claude-Chat einsprechen. Claude antwortet mit einem Block zum Kopieren, der auch versteckte Zutaten enthält (z. B. Ei in Waffeln). In der App „📋 Von Claude einfügen“ antippen, Vorschau prüfen, übernehmen. Zweimal einfügen erzeugt keine Dubletten. Format: siehe `js/claude.js`.
 - **Mehr:** Sicherung als JSON-Datei speichern/laden, eigenes Wörterbuch verwalten.
 
 ## Dateien
 - `js/foods.js`: Lebensmittel-Wörterbuch (erweiterbar, Format steht oben in der Datei)
 - `js/parser.js`: Erkennung im Freitext
 - `js/analysis.js`: Auswertung
+- `js/claude.js`: Einträge aus dem Claude-Chat einlesen
 - `js/app.js`: Oberfläche, `js/db.js`: Speicher, `sw.js`: Offline-Cache
 
 ## Lokal testen

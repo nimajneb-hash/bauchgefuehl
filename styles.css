@@ -180,3 +180,11 @@ dialog img.full { width: 100%; border-radius: 12px; }
   background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-size: 15px; opacity: 0;
   pointer-events: none; transition: .25s; max-width: calc(100vw - 32px); z-index: 20; }
 .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+/* Von Claude einfügen */
+.from-claude { width: 100%; margin: 0 0 12px; }
+.cl-preview { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; max-height: 50vh; overflow: auto; }
+.cl-row { border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; }
+.cl-row.dup { opacity: .5; }
+.cl-row .chips { margin-top: 4px; }
+.cl-row .chip { font-size: 13px; padding: 3px 9px; }
