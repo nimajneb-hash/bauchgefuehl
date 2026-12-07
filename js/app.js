@@ -1,7 +1,7 @@
 import { db, uid } from './db.js';
 import { CATEGORIES } from './foods.js';
 import { parseMeal, mealItems, normalize } from './parser.js';
-import { analyze, candidatesFor } from './analysis.js';
+import { analyze, candidatesFor, healingInfo, ITCH } from './analysis.js';
 import { parseClaudeBlock } from './claude.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -10,7 +10,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const H = 3600 * 1000;
 
 const SEVERITY = ['Alles gut', 'Kaum', 'Leicht', 'Deutlich', 'Stark', 'Heftig'];
-const SYM_TYPES = ['Blähungen', 'Bauchschmerzen', 'Durchfall', 'Verstopfung', 'Übelkeit', 'Sodbrennen', 'Haut', 'Kopfschmerzen', 'Müdigkeit', 'Sonstiges'];
+const SYM_TYPES = ['Juckreiz', 'Blähungen', 'Bauchschmerzen', 'Durchfall', 'Verstopfung', 'Übelkeit', 'Sodbrennen', 'Haut', 'Kopfschmerzen', 'Müdigkeit', 'Sonstiges'];
 const TIME_OPTS = {
   meal: [['Jetzt', 0], ['vor 30 Min', 0.5], ['vor 1 Std', 1], ['vor 2 Std', 2], ['Andere…', null]],
   sym: [['Jetzt', 0], ['vor 1 Std', 1], ['vor 2 Std', 2], ['vor 4 Std', 4], ['Andere…', null]],
@@ -18,7 +18,7 @@ const TIME_OPTS = {
 
 const state = {
   meals: [], symptoms: [], dict: [],
-  settings: { minH: 1, maxH: 24 },
+  settings: { minH: 1, maxH: 24, healDays: 3, focus: null },
   hiddenQuick: new Set(),
   statsMode: 'cats',
   draft: { removed: new Set(), added: [], photo: null, timeOffset: 0 },
@@ -73,7 +73,7 @@ function shrinkImage(file, max = 1280) {
 // ---------- Laden ----------
 async function load() {
   [state.meals, state.symptoms, state.dict] = await Promise.all([db.all('meals'), db.all('symptoms'), db.all('dict')]);
-  state.settings = await db.get('settings', state.settings);
+  state.settings = { ...state.settings, ...(await db.get('settings', {})) };
   state.hiddenQuick = new Set(await db.get('hiddenQuick', []));
 }
 
@@ -374,7 +374,8 @@ function assignDialog(word, done) {
 function renderSevGrid() {
   const g = $('#sev-grid');
   g.innerHTML = SEVERITY.map((l, i) => `<button type="button" class="sev${state.sym.severity === i ? ' on' : ''}" data-v="${i}"><b>${i}</b><span>${l}</span></button>`).join('');
-  $$('.sev', g).forEach((b) => b.onclick = () => { state.sym.severity = +b.dataset.v; renderSevGrid(); });
+  $$('.sev', g).forEach((b) => b.onclick = () => { state.sym.severity = +b.dataset.v; renderSevGrid(); renderItchExtra(); });
+  $('#sym-what').classList.toggle('hidden', state.sym.severity === 0);
 }
 function renderSymTypes() {
   const box = $('#sym-types');
@@ -382,31 +383,80 @@ function renderSymTypes() {
   for (const t of SYM_TYPES) {
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'chip' + (state.sym.types.has(t) ? ' on' : ''); b.textContent = t;
-    b.onclick = () => { state.sym.types.has(t) ? state.sym.types.delete(t) : state.sym.types.add(t); b.classList.toggle('on'); };
+    b.onclick = () => { state.sym.types.has(t) ? state.sym.types.delete(t) : state.sym.types.add(t); b.classList.toggle('on'); renderItchExtra(); };
     box.appendChild(b);
   }
 }
+
+// Läuft zum Zeitpunkt t noch eine Heilungsphase nach dem Kratzen?
+function healingActiveAt(t, exceptId = null) {
+  if (!state.settings.healDays) return null;
+  const others = state.symptoms.filter((s) => s.id !== exceptId && s.time < t);
+  const { healUntil } = healingInfo(others, state.settings);
+  return healUntil >= t ? healUntil : null;
+}
+const fmtWhen = (t) => `${fmtDay(t)}, ${fmtTime(t)}`;
+
+// Zusatzfragen bei Juckreiz: gekratzt? Und in der Heilungsphase: alte oder neue Stelle?
+// Rendert in `box`; `st` hält scratched/healing und wird direkt geändert.
+function itchQuestions(box, st, t, exceptId = null) {
+  box.innerHTML = '';
+  if (!st.types.has(ITCH) || !(st.severity > 0)) return;
+  const healUntil = healingActiveAt(t, exceptId);
+  const row = (label, opts, get, set, hint = '') => {
+    const wrap = document.createElement('div');
+    wrap.innerHTML = `<div class="label">${label}</div><div class="chips"></div>${hint ? `<p class="hint">${hint}</p>` : ''}`;
+    for (const [text, val] of opts) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'chip' + (get() === val ? ' on' : ''); b.textContent = text;
+      b.onclick = () => { set(val); itchQuestions(box, st, t, exceptId); };
+      $('.chips', wrap).appendChild(b);
+    }
+    box.appendChild(wrap);
+  };
+  row('Gekratzt?', [['Nein', false], ['Ja, gekratzt', true]], () => !!st.scratched, (v) => { st.scratched = v; });
+  // Nur vorbelegt (nicht selbst gewählt) und keine Phase mehr aktiv → Frage wieder weg.
+  if (!healUntil && st.healingAuto) { st.healing = null; st.healingAuto = false; }
+  if (healUntil || typeof st.healing === 'boolean') {
+    if (typeof st.healing !== 'boolean') { st.healing = true; st.healingAuto = true; }
+    row('Was juckt?', [['Heilende Kratzstelle', true], ['Neue Stelle / neuer Schub', false]], () => st.healing, (v) => { st.healing = v; st.healingAuto = false; },
+      healUntil ? `Heilungsphase nach dem letzten Kratzen läuft bis ${fmtWhen(healUntil)}. Juckreiz an heilenden Stellen zählt nicht für die Auswertung.` : '');
+  }
+}
+function renderItchExtra() {
+  const t = pickedTime(state.sym.timeOffset, $('#sym-time'));
+  itchQuestions($('#itch-extra'), state.sym, t);
+}
+$('#sym-time').addEventListener('change', renderItchExtra);
+
 function resetSymForm() {
-  state.sym = { severity: null, types: new Set(), timeOffset: 0 };
+  state.sym = { severity: null, types: new Set(), timeOffset: 0, scratched: false, healing: null };
   $('#sym-note').value = ''; $('#sym-time').value = '';
   $('#form-sym details').open = false;
-  renderSevGrid(); renderSymTypes();
-  renderTimeChips($('.time-chips[data-target="sym"]'), 'sym', 0, (v) => { state.sym.timeOffset = v; });
+  renderSevGrid(); renderSymTypes(); renderItchExtra();
+  renderTimeChips($('.time-chips[data-target="sym"]'), 'sym', 0, (v) => { state.sym.timeOffset = v; renderItchExtra(); });
 }
 $('#form-sym').addEventListener('submit', async (e) => {
   e.preventDefault();
   if (state.sym.severity === null) { toast('Bitte einen Grad von 0 bis 5 antippen'); return; }
+  const st = state.sym;
+  const itch = st.severity > 0 && st.types.has(ITCH);
   const s = {
     id: uid(),
-    time: pickedTime(state.sym.timeOffset, $('#sym-time')),
-    severity: state.sym.severity,
-    types: [...state.sym.types],
+    time: pickedTime(st.timeOffset, $('#sym-time')),
+    severity: st.severity,
+    types: st.severity > 0 ? [...st.types] : [],
     note: $('#sym-note').value.trim(),
     created: Date.now(),
+    ...(itch && st.scratched ? { scratched: true } : {}),
+    // Nur vorbelegt = automatisch (Heilungsphase entscheidet), selbst gewählt = fest gespeichert
+    ...(itch && typeof st.healing === 'boolean' && !st.healingAuto ? { healing: st.healing } : {}),
   };
   await db.put('symptoms', s);
   state.symptoms.push(s);
-  toast(s.severity === 0 ? 'Schön! Gespeichert.' : 'Gespeichert. Gute Besserung!');
+  toast(s.severity === 0 ? 'Schön! Gespeichert.'
+    : s.scratched ? `Gespeichert. Heilungsphase läuft ${state.settings.healDays} Tage.`
+    : itch && st.healing ? 'Gespeichert (Heilung, zählt nicht).' : 'Gespeichert. Gute Besserung!');
   resetSymForm(); renderReminder();
 });
 
@@ -435,6 +485,7 @@ function renderLog() {
   ].sort((a, b) => b.t - a.t);
   if (!entries.length) { box.innerHTML = '<div class="empty">Noch keine Einträge.<br>Leg unter „Erfassen“ los.</div>'; return; }
   box.innerHTML = '';
+  const { healing } = healingInfo(state.symptoms, state.settings);
   let curDay = null, card = null;
   for (const e of entries) {
     const day = new Date(e.t).toDateString();
@@ -458,11 +509,15 @@ function renderLog() {
       items.forEach((i) => chips.appendChild(itemChip(i)));
       row.onclick = () => editMeal(e.m);
     } else {
+      const isHealing = healing.get(e.s.id);
       const c = candidatesFor(e.s, state.meals, state.settings);
-      const cand = e.s.severity > 0 && c.length
+      const cand = isHealing
+        ? `<div class="cands">Juckreiz an heilenden Kratzstellen. Zählt nicht für die Auswertung.</div>`
+        : e.s.severity > 0 && c.length
         ? `<div class="cands">Mögliche Auslöser: ${c.slice(0, 4).map((m) => `${esc(mealItems(m, state.dict).map((i) => i.name).join(', ') || m.text || 'Mahlzeit')} <span>(${ago(e.s.time - m.time)} vorher)</span>`).join(' · ')}</div>` : '';
+      const tags = [e.s.scratched ? '<span class="tag">✋ gekratzt</span>' : '', isHealing ? '<span class="tag">🩹 Heilung</span>' : ''].join('');
       row.innerHTML = `<div class="time">${fmtTime(e.t)}</div>
-        <div class="body"><p class="text"><span class="badge s${e.s.severity}">${e.s.severity}</span> ${SEVERITY[e.s.severity]}${e.s.types?.length ? ' · ' + esc(e.s.types.join(', ')) : ''}</p>
+        <div class="body"><p class="text"><span class="badge s${e.s.severity}">${e.s.severity}</span> ${SEVERITY[e.s.severity]}${e.s.types?.length ? ' · ' + esc(e.s.types.join(', ')) : ''} ${tags}</p>
         ${e.s.note ? `<div class="muted small">${esc(e.s.note)}</div>` : ''}${cand}</div>`;
       row.onclick = () => editSym(e.s);
     }
@@ -535,27 +590,33 @@ function editMeal(meal) {
 
 function editSym(s) {
   const body = $('#dlg-body');
-  let sev = s.severity;
-  const types = new Set(s.types || []);
+  const st = { severity: s.severity, types: new Set(s.types || []), scratched: !!s.scratched,
+    healing: typeof s.healing === 'boolean' ? s.healing : null, healingAuto: false };
+  const types = st.types;
   body.innerHTML = `
     <h2>Beschwerde bearbeiten</h2>
     <div class="sev-grid" id="es-grid"></div>
     <div class="label">Zeitpunkt</div>
     <input type="datetime-local" id="es-time" value="${toLocalInput(s.time)}">
     <div class="chips" id="es-types"></div>
+    <div id="es-itch" class="itch-extra"></div>
     <textarea id="es-note" rows="2" placeholder="Notiz">${esc(s.note)}</textarea>
     <div class="dlg-actions">
       <button type="button" class="btn ghost" id="es-del" style="color:var(--danger)">Löschen</button>
       <div class="right"><button type="button" class="btn" id="es-cancel">Abbrechen</button>
       <button type="button" class="btn primary" id="es-save">Sichern</button></div>
     </div>`;
+  const timeNow = () => fromLocalInput($('#es-time').value) || s.time;
+  const itchBox = () => itchQuestions($('#es-itch'), st, timeNow(), s.id);
   const grid = () => {
-    $('#es-grid').innerHTML = SEVERITY.map((l, i) => `<button type="button" class="sev${sev === i ? ' on' : ''}" data-v="${i}"><b>${i}</b><span>${l}</span></button>`).join('');
-    $$('#es-grid .sev').forEach((b) => b.onclick = () => { sev = +b.dataset.v; grid(); });
+    $('#es-grid').innerHTML = SEVERITY.map((l, i) => `<button type="button" class="sev${st.severity === i ? ' on' : ''}" data-v="${i}"><b>${i}</b><span>${l}</span></button>`).join('');
+    $$('#es-grid .sev').forEach((b) => b.onclick = () => { st.severity = +b.dataset.v; grid(); itchBox(); });
   };
   grid();
   $('#es-types').innerHTML = SYM_TYPES.map((t) => `<button type="button" class="chip${types.has(t) ? ' on' : ''}">${t}</button>`).join('');
-  $$('#es-types .chip').forEach((b) => b.onclick = () => { const t = b.textContent; types.has(t) ? types.delete(t) : types.add(t); b.classList.toggle('on'); });
+  $$('#es-types .chip').forEach((b) => b.onclick = () => { const t = b.textContent; types.has(t) ? types.delete(t) : types.add(t); b.classList.toggle('on'); itchBox(); });
+  $('#es-time').addEventListener('change', itchBox);
+  itchBox();
   const dlg = $('#dlg');
   $('#es-cancel').onclick = () => dlg.close();
   $('#es-del').onclick = async () => {
@@ -565,7 +626,11 @@ function editSym(s) {
     dlg.close(); renderLog(); toast('Gelöscht');
   };
   $('#es-save').onclick = async () => {
-    const u = { ...s, severity: sev, time: fromLocalInput($('#es-time').value) || s.time, types: [...types], note: $('#es-note').value.trim() };
+    const itch = st.severity > 0 && types.has(ITCH);
+    const u = { ...s, severity: st.severity, time: timeNow(), types: st.severity > 0 ? [...types] : [], note: $('#es-note').value.trim() };
+    delete u.scratched; delete u.healing;
+    if (itch && st.scratched) u.scratched = true;
+    if (itch && typeof st.healing === 'boolean' && !st.healingAuto) u.healing = st.healing;
     await db.put('symptoms', u);
     state.symptoms = state.symptoms.map((x) => (x.id === s.id ? u : x));
     dlg.close(); renderLog(); toast('Gesichert');
@@ -590,8 +655,22 @@ function statRow(s, mode, max = 5) {
 function renderStats() {
   $('#win-min').value = String(state.settings.minH);
   $('#win-max').value = String(state.settings.maxH);
+  $('#heal-days').value = String(state.settings.healDays);
+  // Filter: Alle oder eine bestimmte Beschwerde (Juckreiz immer, sonst nur, was vorkam)
+  const seen = new Set(state.symptoms.filter((s) => s.severity > 0).flatMap((s) => s.types || []));
+  const focusOpts = [null, ...SYM_TYPES.filter((t) => t === ITCH || seen.has(t))];
+  if (!focusOpts.includes(state.settings.focus)) state.settings.focus = null;
+  const fbox = $('#stats-focus');
+  fbox.innerHTML = '';
+  for (const f of focusOpts) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'chip' + (state.settings.focus === f ? ' on' : ''); b.textContent = f || 'Alle';
+    b.onclick = async () => { state.settings = { ...state.settings, focus: f }; await db.set('settings', state.settings); renderStats(); };
+    fbox.appendChild(b);
+  }
   const box = $('#stats');
   const r = analyze(state.meals, state.symptoms, state.settings, state.dict);
+  const focus = state.settings.focus;
   const mode = state.statsMode;
   const res = r[mode];
   const label = (id) => (mode === 'cats' ? catName(id) : esc(id));
@@ -600,6 +679,13 @@ function renderStats() {
     <div><b>${state.symptoms.length}</b><span>Meldungen</span></div>
     <div><b>${r.evaluated}</b><span>auswertbar</span></div></div>`;
 
+  const untyped = state.symptoms.filter((s) => s.severity > 0 && !(s.types || []).length).length;
+  if (focus && untyped) {
+    html += `<div class="banner">Nur ${esc(focus)}: ${untyped} ältere ${untyped === 1 ? 'Meldung hat' : 'Meldungen haben'} keine Art und ${untyped === 1 ? 'zählt' : 'zählen'} hier nicht mit. Wähle beim Melden ab jetzt immer aus, was es war.</div>`;
+  }
+  if (r.healingCount) {
+    html += `<p class="hint" style="margin:0 4px 12px">🩹 ${r.healingCount} Juckreiz-${r.healingCount === 1 ? 'Meldung' : 'Meldungen'} in der Heilungsphase nach dem Kratzen ${r.healingCount === 1 ? 'zählt' : 'zählen'} nicht. Mahlzeiten, in deren Zeitfenster nur so ein Heilungs-Juckreiz lag, bleiben außen vor.</p>`;
+  }
   if (r.evaluated < 15) {
     html += `<div class="banner">Noch zu wenig Daten für verlässliche Aussagen (${r.evaluated} von ca. 15–20 auswertbaren Mahlzeiten). Nach ein bis zwei Wochen wird es aussagekräftig.${r.pending ? ` ${r.pending} Mahlzeiten warten noch auf eine spätere Meldung.` : ''}</div>`;
   }
@@ -634,9 +720,9 @@ $$('#stats-seg .seg-btn').forEach((b) => b.addEventListener('click', () => {
   $$('#stats-seg .seg-btn').forEach((x) => x.classList.toggle('active', x === b));
   state.statsMode = b.dataset.mode; renderStats();
 }));
-for (const id of ['#win-min', '#win-max']) {
+for (const id of ['#win-min', '#win-max', '#heal-days']) {
   $(id).addEventListener('change', async () => {
-    state.settings = { minH: +$('#win-min').value, maxH: +$('#win-max').value };
+    state.settings = { ...state.settings, minH: +$('#win-min').value, maxH: +$('#win-max').value, healDays: +$('#heal-days').value };
     await db.set('settings', state.settings); renderStats();
   });
 }

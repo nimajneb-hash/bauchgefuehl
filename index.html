@@ -49,12 +49,16 @@
       <form id="form-sym" class="card form hidden" autocomplete="off">
         <div class="label">Beschwerdegrad</div>
         <div class="sev-grid" id="sev-grid"></div>
+        <div id="sym-what">
+          <div class="label">Was?</div>
+          <div class="chips" id="sym-types"></div>
+          <div id="itch-extra" class="itch-extra"></div>
+        </div>
         <div class="label">Seit wann?</div>
         <div class="chips time-chips" data-target="sym"></div>
         <input type="datetime-local" id="sym-time" class="hidden">
         <details class="details">
-          <summary>Details <small>(optional)</small></summary>
-          <div class="chips" id="sym-types"></div>
+          <summary>Notiz <small>(optional)</small></summary>
           <textarea id="sym-note" rows="2" placeholder="Notiz (auch per Diktat)"></textarea>
         </details>
         <button type="submit" class="btn primary big">Speichern</button>
@@ -84,7 +88,16 @@
           <option value="36">bis 36 Std</option>
           <option value="48">bis 48 Std</option>
         </select> nach dem Essen</label>
+        <label>Heilung nach Kratzen <select id="heal-days">
+          <option value="0">nicht berücksichtigen</option>
+          <option value="2">2 Tage</option>
+          <option value="3">3 Tage</option>
+          <option value="5">5 Tage</option>
+          <option value="7">7 Tage</option>
+        </select></label>
       </div>
+      <div class="label" style="margin:0 4px 6px">Welche Beschwerde?</div>
+      <div class="chips focus-chips" id="stats-focus"></div>
       <div class="seg" id="stats-seg">
         <button class="seg-btn active" data-mode="cats">Gruppen</button>
         <button class="seg-btn" data-mode="foods">Lebensmittel</button>

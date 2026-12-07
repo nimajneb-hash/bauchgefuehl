@@ -12,9 +12,43 @@
 import { mealItems } from './parser.js';
 
 const H = 3600 * 1000;
+export const ITCH = 'Juckreiz';
 
-export function mealOutcomes(meals, symptoms, { minH = 1, maxH = 24, now = Date.now() } = {}, custom = []) {
-  const syms = [...symptoms].sort((a, b) => a.time - b.time);
+// Juckreiz nach dem Kratzen: Die Kratzstellen heilen und jucken dabei erneut.
+// Das hat mit dem Essen nichts zu tun. Darum gilt nach einer Meldung "gekratzt"
+// eine Heilungsphase von healDays Tagen. Juckreiz-Meldungen darin zählen nicht,
+// außer sie sind ausdrücklich als neue Stelle markiert (healing === false).
+// Eine Meldung mit healing === true zählt nie, auch außerhalb der Phase.
+export function healingInfo(symptoms, { healDays = 3 } = {}) {
+  const sorted = [...symptoms].sort((a, b) => a.time - b.time);
+  const healing = new Map();
+  let healUntil = -Infinity;
+  for (const s of sorted) {
+    // healDays 0 = Heilung gar nicht berücksichtigen (zum Vergleich)
+    const itch = healDays > 0 && (s.types || []).includes(ITCH) && s.severity > 0;
+    let h = false;
+    if (itch) h = s.healing === true || (s.healing !== false && s.time <= healUntil);
+    healing.set(s.id, h);
+    if (itch && s.scratched) healUntil = Math.max(healUntil, s.time + healDays * 24 * H);
+  }
+  return { healing, healUntil };
+}
+
+// Wie stark zählt eine Meldung für die gewählte Beschwerde (focus)?
+// null = sagt dazu nichts aus (Heilung, oder Art nicht angegeben).
+function effective(s, focus, isHealing) {
+  if (s.severity === 0) return 0;
+  const types = s.types || [];
+  if (!focus) return isHealing ? null : s.severity;
+  if (types.includes(focus)) return focus === ITCH && isHealing ? null : s.severity;
+  if (!types.length) return null;
+  return 0;
+}
+
+export function mealOutcomes(meals, symptoms, { minH = 1, maxH = 24, healDays = 3, focus = null, now = Date.now() } = {}, custom = []) {
+  const { healing } = healingInfo(symptoms, { healDays });
+  const syms = [...symptoms].sort((a, b) => a.time - b.time)
+    .map((s) => ({ ...s, eff: effective(s, focus, healing.get(s.id)) }));
   const lastSym = syms.length ? syms[syms.length - 1].time : -Infinity;
   const itemsOf = new Map(meals.map((m) => [m.id, mealItems(m, custom)]));
   const out = [];
@@ -23,12 +57,16 @@ export function mealOutcomes(meals, symptoms, { minH = 1, maxH = 24, now = Date.
     const to = m.time + maxH * H;
     let max = null;
     let worst = [];
+    let blind = false; // Fenster enthält eine Meldung, die nichts aussagt
     for (const s of syms) {
       if (s.time < from) continue;
       if (s.time > to) break;
-      if (max === null || s.severity > max) { max = s.severity; worst = [s]; }
-      else if (s.severity === max) worst.push(s);
+      if (s.eff === null) { blind = true; continue; }
+      if (max === null || s.eff > max) { max = s.eff; worst = [s]; }
+      else if (s.eff === max) worst.push(s);
     }
+    // Lag im Fenster Heilungs-Juckreiz o. Ä. und sonst nichts Stärkeres, ist keine Aussage möglich.
+    if (blind && !(max > 0)) continue;
     if (max === null) {
       if (to < now && lastSym > to) max = 0;
       else continue; // noch keine Aussage möglich
@@ -154,11 +192,13 @@ export function classify(stats, { minN = 5 } = {}, outcomes = [], key = 'cats', 
 
 export function analyze(meals, symptoms, opts = {}, custom = []) {
   const outcomes = mealOutcomes(meals, symptoms, opts, custom);
+  const { healing } = healingInfo(symptoms, opts);
   const cats = classify(featureStats(outcomes, 'cats'), opts, outcomes, 'cats');
   return {
     outcomes,
     evaluated: outcomes.length,
     pending: meals.length - outcomes.length,
+    healingCount: [...healing.values()].filter(Boolean).length,
     globalMean: outcomes.length ? outcomes.reduce((s, o) => s + o.outcome, 0) / outcomes.length : 0,
     cats,
     foods: classify(featureStats(outcomes, 'foods'), opts, outcomes, 'foods', cats.suspicious.map((s) => s.id)),

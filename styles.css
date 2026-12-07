@@ -181,6 +181,14 @@ dialog img.full { width: 100%; border-radius: 12px; }
   pointer-events: none; transition: .25s; max-width: calc(100vw - 32px); z-index: 20; }
 .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
+/* Juckreiz: gekratzt / Heilung */
+.itch-extra:empty { display: none; }
+.itch-extra { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; padding: 10px 12px; border-radius: 12px; background: var(--accent-soft); }
+.itch-extra .label { margin-top: 2px; }
+.itch-extra .hint { margin: 2px 0 0; }
+.tag { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px; background: var(--chip); color: var(--muted); vertical-align: 2px; margin-left: 2px; white-space: nowrap; }
+.focus-chips { margin: 0 0 12px; }
+
 /* Von Claude einfügen */
 .from-claude { width: 100%; margin: 0 0 12px; }
 .cl-preview { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; max-height: 50vh; overflow: auto; }

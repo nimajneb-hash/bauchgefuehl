@@ -2,7 +2,9 @@
 // Claude liefert einen JSON-Block zum Kopieren:
 // {"bauchgefuehl":1,
 //  "meals":[{"zeit":"2026-12-05T13:00","text":"Burger mit Mayo","dazu":[{"name":"Ei","cats":["EI"]}]}],
-//  "beschwerden":[{"zeit":"2026-12-05T15:30","grad":3,"arten":["Blähungen"],"notiz":""}]}
+//  "beschwerden":[{"zeit":"2026-12-05T15:30","grad":3,"arten":["Juckreiz"],"gekratzt":true,"notiz":""}]}
+// Bei Juckreiz optional: "gekratzt" (true/false), "heilung" (true = heilende Kratzstelle,
+// false = neue Stelle; weglassen = die App entscheidet über die Heilungsphase).
 // "zeit" ist Ortszeit ohne Zeitzone. "dazu" sind versteckte Zutaten, die der
 // Parser im Text nicht findet. Gleicher Block zweimal eingefügt = keine Dubletten.
 import { CATEGORIES } from './foods.js';
@@ -49,7 +51,10 @@ export function parseClaudeBlock(raw, symTypes = []) {
     }
     const types = (Array.isArray(b.arten) ? b.arten : []).filter((t) => symTypes.includes(t));
     const note = String(b.notiz || '').trim();
-    symptoms.push({ id: 'c' + hash(`s|${time}|${severity}`), time, severity, types, note, created: now, source: 'claude' });
+    const itch = severity > 0 && types.includes('Juckreiz');
+    symptoms.push({ id: 'c' + hash(`s|${time}|${severity}`), time, severity, types, note, created: now, source: 'claude',
+      ...(itch && b.gekratzt === true ? { scratched: true } : {}),
+      ...(itch && typeof b.heilung === 'boolean' ? { healing: b.heilung } : {}) });
   });
   if (!meals.length && !symptoms.length && !errors.length) throw new Error('Der Block enthält keine Einträge.');
   return { meals, symptoms, errors };
